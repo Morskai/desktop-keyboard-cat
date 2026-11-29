@@ -16,7 +16,7 @@
 
 **Keyboard and mouse input stays on your PC.** While the cat is running, it receives key presses and releases even when you type in another window. It briefly keeps track of held keys, mouse buttons and typing speed in memory. Cursor position and recent input activity help it decide where to look, when to reach for the mouse and when to fall asleep. It keeps no typing history and does not read text from your other apps. There are no accounts, analytics or network uploads.
 
-**Key names can appear on screen.** Labels start out enabled. Someone nearby or watching a screen share may see keys you press, including in an ordinary password box. To hide labels, right-click the tray icon and uncheck **显示按键名称**. The paws will still point at the keys. Choose **退出** (Exit) to stop the animation and input monitoring.
+**Key names can appear on screen.** Labels start out enabled. Someone nearby or watching your screen share may see which keys you press, even in an ordinary password box. To hide labels, right-click the tray icon and uncheck **显示按键名称**. The paws will still point at the keys. Choose **退出** (Exit) to stop the animation and input monitoring.
 
 **What stays on disk?** The cat saves the selected cat, window position, size and label setting in `%LOCALAPPDATA%\桌面键盘猫\window.txt`. If you enable **开机启动** (Start at sign-in), it also saves the EXE path in your Windows account's startup entries. Uncheck the option to remove the entry.
 

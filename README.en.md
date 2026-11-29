@@ -18,11 +18,11 @@ The app is a single file for Windows 10 (version 1607 or later) and Windows 11. 
 
 - Hold **S**, then hold **O** too. Each front paw presses its own key. The tiny keyboard faces the cat, so its left and right are reversed from yours.
 - Move your mouse. The cat reaches for its mouse with its right paw, on the left side of the screen. Left and right clicks light up the matching buttons. When the mouse has been still for three seconds and its buttons are released, the paw comes back.
-- Type quickly for about three seconds and watch the cat narrow its eyes and swish its tail. After a minute without keyboard or mouse activity, it nods off and three Zs float up. A key press, mouse movement, click or scroll wakes it.
+- Type quickly for about three seconds and watch the cat narrow its eyes and swish its tail. After a minute without keyboard or mouse activity, it nods off and three Zs drift diagonally upward, one after another. A key press, mouse movement, click or scroll wakes it.
 
 ## Move it or change its settings
 
-Drag the cat to move it, or tap its head to see it close its eyes. Right-click the cat or the tray icon by the clock to open the menu. If you opened it on the cat, press Esc to return to the window you were typing in. The menu labels are in Chinese.
+Drag the cat to move it, or tap its head to make it blink. Right-click the cat or the tray icon by the clock to open the menu. If you opened it on the cat, press Esc to return to the window you were typing in. The menu labels are in Chinese.
 
 | Menu item | What it does |
 | --- | --- |
