@@ -32,6 +32,7 @@ namespace KeyboardCat
 
     internal sealed class PetPose
     {
+        public CatCoat Coat = CatCoat.Black;
         public double Time, LookX, LookY, Blink, LeftHit, RightHit, MouseHit;
         public double Typing, Lean, LeftFold, RightFold;
         public bool MouseLeftPress, MouseRightPress;

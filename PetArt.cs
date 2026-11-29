@@ -7,7 +7,7 @@ using System.Drawing.Text;
 
 namespace KeyboardCat
 {
-    internal static class PetArt
+    internal static partial class PetArt
     {
         internal const int CanvasWidth = 360, CanvasHeight = 380;
 
@@ -38,35 +38,48 @@ namespace KeyboardCat
             PointF leftTarget=pose.LeftTip, rightTarget=pose.RightTip;
 
             DrawMouse(g,pose.MouseLeftPress,pose.MouseRightPress);
-            DrawTail(g, pose);
-            DrawBody(g,pose);
-            using (GraphicsPath hindFoot = SpaceFootPath(pose))
+            BreedFigure figure = pose.Coat == CatCoat.Black ? null :
+                new BreedFigure(pose, BoardPoint(SpaceKey.X+.075f*SpaceKey.W,SpaceKey.Y+.70f));
+            if (figure == null) { DrawTail(g,pose); DrawBody(g,pose); }
+            else figure.Back(g);
+            using (GraphicsPath hindFoot = figure == null ? SpaceFootPath(pose) : null)
             {
-                DrawSpaceFoot(g,pose,hindFoot);
+                DrawSpaceFoot(g,pose,hindFoot,figure);
                 // Resting feet disappear exactly at the back edge of the keyboard.
                 bool leftDown=leftTarget.Y>478 || mouse>.04f || left>.04f;
                 bool rightDown=rightTarget.Y>480 || right>.04f;
-                if (!leftDown) DrawArm(g, true, leftTarget, pose);
-                if (!rightDown) DrawArm(g, false, rightTarget, pose);
+                if (!leftDown) DrawArm(g, true, leftTarget, pose,figure);
+                if (!rightDown) DrawArm(g, false, rightTarget, pose,figure);
                 g.DrawImage(KeyboardImage.Value, BoardBounds);
                 if (left*(1-mouse) > .03f) Highlight(g, leftKey, left*(1-mouse));
                 if (right > .03f) Highlight(g, rightKey, right);
                 if (pose.SpacePress > .01) Highlight(g, SpaceKey, (float)pose.SpacePress);
-                // Use the same geometric clip on every frame so that the toe
-                // emerges naturally over the back edge, including on a reversal.
-                GraphicsState beforeToe=g.Save();
-                using (GraphicsPath deck=new GraphicsPath())
+                if (figure==null || pose.SpaceFoot>0)
                 {
-                    deck.AddPolygon(new[] {new PointF(96,468),new PointF(460,491),
-                        new PointF(460,576),new PointF(96,576)});
-                    g.SetClip(deck,CombineMode.Intersect);
-                    DrawSpaceFoot(g,pose,hindFoot);
+                    GraphicsState beforeToe=g.Save();
+                    using (GraphicsPath deck=new GraphicsPath())
+                    {
+                        PointF a=new PointF(96,468), b=new PointF(460,491);
+                        if (figure!=null)
+                        {
+                            // The illustrated soles sit behind the keys. As the foot
+                            // lifts, allow an overlap across the antialiased back lip.
+                            float t=(float)Math.Min(1,pose.SpaceFoot/.22);
+                            float lip=12-15*t*t*(3-2*t);
+                            a=BoardPoint(-2,0); b=BoardPoint(18,0);
+                            a.Y+=lip; b.Y+=lip;
+                        }
+                        deck.AddPolygon(new[] {a,b,new PointF(b.X,576),new PointF(a.X,576)});
+                        g.SetClip(deck,CombineMode.Intersect);
+                        DrawSpaceFoot(g,pose,hindFoot,figure);
+                    }
+                    g.Restore(beforeToe);
                 }
-                g.Restore(beforeToe);
-                if (leftDown) DrawArm(g, true, leftTarget, pose);
-                if (rightDown) DrawArm(g, false, rightTarget, pose);
+                if (leftDown) DrawArm(g, true, leftTarget, pose,figure);
+                if (rightDown) DrawArm(g, false, rightTarget, pose,figure);
             }
-            DrawHead(g, pose);
+            if (figure == null) DrawHead(g,pose);
+            else figure.Head(g);
             if (pose.Dozing>0) DrawDozeMarks(g,pose);
             foreach (KeyBubble bubble in pose.Bubbles)
                 DrawLabel(g,bubble.Label,bubble.X,(float)bubble.Life);
@@ -182,8 +195,9 @@ namespace KeyboardCat
             return path;
         }
 
-        private static void DrawSpaceFoot(Graphics g,PetPose pose,GraphicsPath foot)
+        private static void DrawSpaceFoot(Graphics g,PetPose pose,GraphicsPath foot,BreedFigure figure)
         {
+            if (figure != null) { figure.Foot(g); return; }
             float reach=(float)pose.SpaceFoot;
             Paint(g,foot,Fur);
             Color rim=Color.FromArgb((int)(95+65*reach+25*pose.Lean),148,151,145);
@@ -314,22 +328,27 @@ namespace KeyboardCat
             }
         }
 
-        private static void DrawArm(Graphics g, bool isLeft, PointF target,PetPose pose)
+        private static PointF BraceShoulder(PointF shoulder,float side,float typing,float support,float mouseBrace)
         {
+            shoulder.X+=side*typing*10;
+            shoulder.X-=24*support;
+            shoulder.Y-=13*support;
+            shoulder.X-=4*mouseBrace;
+            shoulder.Y-=4*mouseBrace;
+            return shoulder;
+        }
+
+        private static void DrawArm(Graphics g, bool isLeft, PointF target,PetPose pose,BreedFigure figure)
+        {
+            if (figure != null) { figure.Arm(g,isLeft,target); return; }
             float footX = isLeft ? 215 : 265, footY = isLeft ? 475 : 477;
             float fold=(float)(isLeft ? pose.LeftFold : pose.RightFold);
             float startX=isLeft ? 212 : 274, startY=isLeft ? 311 : 314;
-            PointF shoulder=BodyPoint(new PointF(startX,startY),pose);
             float side=isLeft ? -1 : 1;
-            shoulder.X+=side*(float)pose.Typing*10;
-            // In a one-paw mouse stance the supporting foreleg crosses the chest.
-            // Its elbow belongs under the shoulder, not outside the back haunch.
             float support=isLeft ? 0 : (float)(pose.Lean*(1-Math.Max(pose.RightHit,pose.RightFold)));
-            shoulder.X-=24*support;
-            shoulder.Y-=13*support;
             float mouseBrace=isLeft ? (float)pose.MouseHit : 0;
-            shoulder.X-=4*mouseBrace;
-            shoulder.Y-=4*mouseBrace;
+            PointF shoulder=BraceShoulder(BodyPoint(new PointF(startX,startY),pose),
+                side,(float)pose.Typing,support,mouseBrace);
             float active=(float)Math.Max(pose.Typing,Math.Max(pose.Lean,
                 isLeft ? Math.Max(pose.MouseHit,pose.LeftHit) : pose.RightHit));
             float dx=target.X-shoulder.X,dy=target.Y-shoulder.Y;
@@ -427,22 +446,44 @@ namespace KeyboardCat
             return (-89+18*gaze)*lean+(8+34*gaze)*typing;
         }
 
+        // One set of head keys for every coat. The black silhouette, eyes and whiskers
+        // retain the original order of transforms, including the small sleeping nod.
+        private struct HeadMotion
+        {
+            internal readonly float X,Y,Roll,NodX,NodY,NodRoll,Yaw,FaceX,FaceY;
+            internal HeadMotion(PetPose pose)
+            {
+                float x=(float)pose.LookX,lean=(float)pose.Lean,type=(float)pose.Typing;
+                float sleep=(float)pose.Dozing;
+                float breath=(float)Math.Sin(pose.Time*1.9)*.65f;
+                X=247+x*1.1f+HeadShift(x,lean,type);
+                Y=207+(float)pose.LookY*.8f+breath+23*lean+35*type;
+                Roll=-x*(1.6f+14*type+4.2f*lean);
+                float nod=sleep>0 ? (float)((1-Math.Cos(pose.DozeTime*2*Math.PI/4.3))*.5) : 0;
+                nod*=nod;
+                NodX=1.4f*sleep; NodY=(5+5.5f*nod)*sleep; NodRoll=(2.4f+2*nod)*sleep;
+                Yaw=Math.Max(-1,Math.Min(1,x*(1.05f*lean+.58f*type)-.16f*lean));
+                FaceX=18*Yaw+x*(4*lean+3*type); FaceY=7*type+2*lean;
+            }
+        }
+
+        private static float EyeWidth(float turn)
+        {
+            return 1-.22f*Math.Max(0,turn)-.12f*Math.Min(0,turn);
+        }
+
         private static void DrawHead(Graphics g, PetPose pose)
         {
             GraphicsState outside = g.Save();
-            float x = (float)pose.LookX, y = (float)pose.LookY;
-            float type=(float)pose.Typing,lean=(float)pose.Lean,irritation=(float)pose.Irritation;
-            float breath = (float)Math.Sin(pose.Time*1.9) * .65f;
-            g.TranslateTransform(247+x*1.1f+HeadShift(x,lean,type),207+y*.8f+breath+23*lean+35*type);
-            g.RotateTransform(-x*(1.6f+14*type+4.2f*lean));
-            float sleep=(float)pose.Dozing;
-            float blink=(float)pose.Blink;
+            var motion=new HeadMotion(pose);
+            float x=(float)pose.LookX, y=(float)pose.LookY, type=(float)pose.Typing;
+            float irritation=(float)pose.Irritation, sleep=(float)pose.Dozing, blink=(float)pose.Blink;
+            g.TranslateTransform(motion.X,motion.Y);
+            g.RotateTransform(motion.Roll);
             if (sleep>0)
             {
-                float nod=(float)((1-Math.Cos(pose.DozeTime*2*Math.PI/4.3))*.5);
-                nod*=nod;
-                g.TranslateTransform(1.4f*sleep,(5+5.5f*nod)*sleep);
-                g.RotateTransform((2.4f+2*nod)*sleep);
+                g.TranslateTransform(motion.NodX,motion.NodY);
+                g.RotateTransform(motion.NodRoll);
                 blink+=(1-blink)*sleep;
             }
             g.TranslateTransform(-247,-207);
@@ -461,10 +502,10 @@ namespace KeyboardCat
                 p.CloseFigure();
                 Paint(g,p,Fur);
             }
-            float yaw=Math.Max(-1,Math.Min(1,x*(1.05f*lean+.58f*type)-.16f*lean));
+            float yaw=motion.Yaw;
             // The face turns over a round cheek. The far eye narrows, while
             // both pupils remain on the same local face plane as the whiskers.
-            g.TranslateTransform(18*yaw+x*(4*lean+3*type),7*type+2*lean);
+            g.TranslateTransform(motion.FaceX,motion.FaceY);
             float gazeY=y*(1+.85f*type);
             DrawEye(g,217,201,7+4*type, x,gazeY,blink,-1,yaw,irritation,sleep);
             DrawEye(g,277.5f,202,-7-4*type, x,gazeY,blink,1,yaw,irritation,sleep);
@@ -515,7 +556,7 @@ namespace KeyboardCat
                 using (GraphicsPath oval = new GraphicsPath())
                 {
                     float turn=side*yaw;
-                    float rx=21*(1-.22f*Math.Max(0,turn)-.12f*Math.Min(0,turn));
+                    float rx=21*EyeWidth(turn);
                     oval.AddEllipse(-rx,-18.7f,rx*2,37.4f);
                     Paint(g,oval,Eye);
                     g.SetClip(oval,CombineMode.Intersect);

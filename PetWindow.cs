@@ -11,6 +11,8 @@ namespace KeyboardCat
     internal sealed class PetWindow : Form
     {
         private const int WsExTransparent = 0x20;
+        private const int WsExToolWindow = 0x80, WsExAppWindow = 0x40000;
+        private const int WmMouseActivate = 0x21, WmRightButtonDown = 0x204, WmContextMenu = 0x7b;
         private const string RunSubkey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string StartupValue = "桌面键盘猫";
         private static readonly int[] SizeOptions = { 50, 60, 75, 100, 125 };
@@ -18,26 +20,32 @@ namespace KeyboardCat
         private readonly PetPose pose = new PetPose();
         private readonly PetMotion motion;
         private readonly Timer timer = new Timer { Interval = 32 };
-        private readonly ContextMenuStrip petMenu = new ContextMenuStrip();
+        private readonly ContextMenu petMenu = new ContextMenu();
         private readonly NotifyIcon tray = new NotifyIcon();
-        private readonly ToolStripMenuItem hints = new ToolStripMenuItem("显示按键名称") { Checked = true };
-        private readonly ToolStripMenuItem through = new ToolStripMenuItem("鼠标穿透");
-        private readonly ToolStripMenuItem sizes = new ToolStripMenuItem("大小");
-        private readonly ToolStripMenuItem startup = new ToolStripMenuItem("开机启动");
+        private readonly MenuItem hints = new MenuItem("显示按键名称") { Checked = true };
+        private readonly MenuItem through = new MenuItem("鼠标穿透");
+        private readonly MenuItem cats = new MenuItem("切换猫咪");
+        private readonly MenuItem sizes = new MenuItem("大小");
+        private readonly MenuItem startup = new MenuItem("开机启动");
         private readonly string settingsPath = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ??
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "桌面键盘猫", "window.txt");
         private PetInput input;
         private LayerSurface surface;
         private Point dragOffset, lastCursor, pressPoint;
-        private bool dragging, ready;
+        private IntPtr foregroundBeforeMenu;
+        private bool dragging, ready, rightPressOnCat, pointerOnCat;
         private int percent = 75;
         private uint dpi = 96;
         private double blinkAt = 2.8, petUntil = -5;
+        private double deferredMouseReach = -1, deferredMoveAt;
         private readonly Random random = new Random();
 
         [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window, int index);
         [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr window, int index, int value);
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
 
         public PetWindow()
         {
@@ -52,7 +60,8 @@ namespace KeyboardCat
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             tray.Text = Text;
             tray.Icon = Icon;
-            tray.ContextMenuStrip = petMenu;
+            ContextMenu = petMenu;
+            tray.ContextMenu = petMenu;
             tray.DoubleClick += delegate { ReturnToCorner(); };
             ConfigureMenu();
             var saved = LoadPosition();
@@ -69,10 +78,22 @@ namespace KeyboardCat
 
         private void ConfigureMenu()
         {
+            foreach (CatCoat coat in CatCoat.All)
+            {
+                CatCoat choice = coat;
+                var item = new MenuItem(choice.Name) { Tag = choice, RadioCheck = true };
+                item.Click += delegate
+                {
+                    pose.Coat = choice;
+                    RememberWindow();
+                    if (ready) Animate();
+                };
+                cats.MenuItems.Add(item);
+            }
             foreach (int level in SizeOptions)
             {
                 int choice = level;
-                sizes.DropDownItems.Add(level + "%", null, delegate
+                sizes.MenuItems.Add(new MenuItem(level + "%", delegate
                 {
                     Point bottomRight = new Point(Right, Bottom);
                     var area = Screen.FromControl(this).WorkingArea;
@@ -80,28 +101,29 @@ namespace KeyboardCat
                     ResizePet();
                     Location = KeepVisible(new Point(bottomRight.X - Width, bottomRight.Y - Height), area);
                     RememberWindow();
-                });
+                }) { RadioCheck = true });
             }
-            hints.CheckOnClick = true;
-            hints.CheckedChanged += delegate
+            hints.Click += delegate
             {
+                hints.Checked = !hints.Checked;
                 if (!hints.Checked) pose.Bubbles.Clear();
                 if (ready) RememberWindow();
             };
-            through.CheckOnClick = true;
-            through.CheckedChanged += delegate
+            through.Click += delegate
             {
+                through.Checked = !through.Checked;
                 int style = GetWindowLong(Handle, -20);
                 SetWindowLong(Handle, -20, through.Checked ? style | WsExTransparent : style & ~WsExTransparent);
             };
             startup.Click += delegate { UpdateStartup(!startup.Checked); };
-            petMenu.Items.AddRange(new ToolStripItem[] { sizes, hints, through, startup });
-            petMenu.Items.Add("回到屏幕右下角", null, delegate { ReturnToCorner(); RememberWindow(); });
-            petMenu.Items.Add(new ToolStripSeparator());
-            petMenu.Items.Add("退出", null, delegate { Close(); });
-            petMenu.Opening += delegate
+            petMenu.MenuItems.AddRange(new[] { cats, sizes, hints, through, startup });
+            petMenu.MenuItems.Add("回到屏幕右下角", delegate { ReturnToCorner(); RememberWindow(); });
+            petMenu.MenuItems.Add("-");
+            petMenu.MenuItems.Add("退出", delegate { Close(); });
+            petMenu.Popup += delegate
             {
-                foreach (ToolStripMenuItem item in sizes.DropDownItems) item.Checked = item.Text == percent + "%";
+                foreach (MenuItem item in cats.MenuItems) item.Checked = item.Tag == pose.Coat;
+                foreach (MenuItem item in sizes.MenuItems) item.Checked = item.Text == percent + "%";
                 UpdateStartup(null);
             };
         }
@@ -123,16 +145,16 @@ namespace KeyboardCat
                     startup.Checked = string.Equals(saved, command, StringComparison.OrdinalIgnoreCase);
                 }
                 startup.Enabled = true;
-                startup.ToolTipText = "";
+                startup.Text = "开机启动";
             }
             catch (Exception error)
             {
                 if (!(error is UnauthorizedAccessException || error is System.Security.SecurityException || error is IOException))
                     throw;
                 startup.Enabled = false;
-                startup.ToolTipText = "Windows 无法访问当前账户的启动项。";
+                startup.Text = "开机启动（无法访问当前账户的启动项）";
                 if (requested.HasValue)
-                    MessageBox.Show("开机启动设置未能保存。\n" + error.Message, Text,
+                    MessageBox.Show(this, "开机启动设置未能保存。\n" + error.Message, Text,
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -143,7 +165,7 @@ namespace KeyboardCat
             get
             {
                 var cp = base.CreateParams;
-                cp.ExStyle |= 0x80000 | 0x08000000 | 0x80; // layered, no activation, tool window
+                cp.ExStyle = (cp.ExStyle & ~WsExAppWindow) | 0x80000 | 0x08000000 | WsExToolWindow;
                 if (through != null && through.Checked) cp.ExStyle |= WsExTransparent;
                 return cp;
             }
@@ -182,6 +204,9 @@ namespace KeyboardCat
                     if (input != null) input.Reset();
                     motion.Reset();
                     petUntil = -5;
+                    rightPressOnCat = false;
+                    deferredMouseReach = -1;
+                    pointerOnCat = false;
                 }));
         }
 
@@ -219,14 +244,15 @@ namespace KeyboardCat
                 if (!File.Exists(settingsPath)) return null;
                 string[] fields = File.ReadAllText(settingsPath).Trim().Split(',');
                 int x, y, scale;
-                if ((fields.Length == 3 || fields.Length == 4) && int.TryParse(fields[0], out x) && int.TryParse(fields[1], out y)
+                if ((fields.Length >= 3 && fields.Length <= 5) && int.TryParse(fields[0], out x) && int.TryParse(fields[1], out y)
                     && int.TryParse(fields[2], out scale))
                 {
                     // The former smallest preset now opens at 50%, including older saved positions.
                     if (scale == 30) scale = 50;
                     if (Array.IndexOf(SizeOptions, scale) < 0) return null;
                     percent = scale;
-                    if (fields.Length == 4) hints.Checked = fields[3] != "0";
+                    if (fields.Length == 5) pose.Coat = Array.Find(CatCoat.All, c => c.Id == fields[4]) ?? CatCoat.Black;
+                    if (fields.Length >= 4) hints.Checked = fields[3] != "0";
                     return new Point(x, y);
                 }
             }
@@ -240,7 +266,7 @@ namespace KeyboardCat
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
-                File.WriteAllText(settingsPath, string.Join(",", Left, Top, percent, hints.Checked ? 1 : 0));
+                File.WriteAllText(settingsPath, string.Join(",", Left, Top, percent, hints.Checked ? 1 : 0, pose.Coat.Id));
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -249,7 +275,30 @@ namespace KeyboardCat
         protected override void WndProc(ref Message message)
         {
             if (input != null) input.ProcessMessage(ref message);
-            if (message.Msg == 0x21) { message.Result = (IntPtr)3; return; } // WM_MOUSEACTIVATE
+            if (message.Msg == WmMouseActivate)
+            {
+                // Activate only for a menu gesture. The first press then owns mouse
+                // capture even if the animation moves a transparent pixel under it.
+                int click = (int)((message.LParam.ToInt64() >> 16) & 0xffff);
+                if (click == WmRightButtonDown) foregroundBeforeMenu = GetForegroundWindow();
+                message.Result = (IntPtr)(click == WmRightButtonDown ? 1 : 3);
+                return;
+            }
+            if (message.Msg == WmContextMenu)
+            {
+                rightPressOnCat = false;
+                IntPtr owner = message.HWnd;
+                IntPtr previous = foregroundBeforeMenu != IntPtr.Zero ? foregroundBeforeMenu : GetForegroundWindow();
+                foregroundBeforeMenu = IntPtr.Zero;
+                SetForegroundWindow(owner);
+                try { base.WndProc(ref message); } // The native popup runs until dismissed.
+                finally
+                {
+                    if (previous != IntPtr.Zero && previous != owner && GetForegroundWindow() == owner)
+                        SetForegroundWindow(previous);
+                }
+                return;
+            }
             base.WndProc(ref message);
             if (message.Msg == 0x02E0 && ready)
             {
@@ -262,6 +311,18 @@ namespace KeyboardCat
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Right)
+            {
+                // Hit testing follows this layered window's alpha. Keep the clicked
+                // frame in place until the matching release enters the menu.
+                rightPressOnCat = true;
+                deferredMouseReach = -1;
+                IntPtr previous = GetForegroundWindow();
+                if (previous != Handle) foregroundBeforeMenu = previous;
+                SetForegroundWindow(Handle);
+                Capture = true;
+                return;
+            }
             if (e.Button != MouseButtons.Left) return;
             dragging = true;
             pressPoint = Cursor.Position;
@@ -283,13 +344,13 @@ namespace KeyboardCat
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
-            if (!Capture) dragging = false;
+            if (!Capture) { dragging = false; rightPressOnCat = false; }
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (e.Button == MouseButtons.Right) petMenu.Show(Cursor.Position);
+            if (e.Button == MouseButtons.Right) rightPressOnCat = false;
             if (e.Button != MouseButtons.Left) return;
             dragging = false;
             Capture = false;
@@ -308,6 +369,7 @@ namespace KeyboardCat
         {
             double x = (p.X * (double)PetArt.CanvasWidth/Width + 18)/.78;
             double y = (p.Y * (double)PetArt.CanvasHeight/Height + 83.5)/.78;
+            if (pose.Coat != CatCoat.Black) return PetArt.HitsIllustratedHead(pose,new PointF((float)x,(float)y));
             double centerX=247+(-89+18*pose.LookX)*pose.Lean+(8+34*pose.LookX)*pose.Typing;
             double dx = (x-centerX)/76, dy = (y-(206+23*pose.Lean+35*pose.Typing))/67;
             return dx*dx+dy*dy < 1;
@@ -315,12 +377,15 @@ namespace KeyboardCat
 
         private void OnKey(int scan, string label, float x, bool down)
         {
-            motion.Key(scan,label,x,down,clock.Elapsed.TotalSeconds);
+            double now = clock.Elapsed.TotalSeconds;
+            if (deferredMouseReach >= 0) ApplyDeferredMouseReach(now);
+            motion.Key(scan,label,x,down,now);
             if (ready) timer.Interval = 16;
         }
 
         private void OnMouseButton(MouseButtonMask held, MouseButtonMask pressed)
         {
+            deferredMouseReach = -1;
             motion.MouseButton(held,pressed,clock.Elapsed.TotalSeconds);
             if (ready) timer.Interval = 16;
         }
@@ -330,17 +395,35 @@ namespace KeyboardCat
             return delta / Math.Sqrt(delta * delta + distance * distance);
         }
 
+        private void ApplyDeferredMouseReach(double now)
+        {
+            motion.ReachForMouse(deferredMoveAt,now);
+            deferredMouseReach = -1;
+        }
+
         private void Animate()
         {
             double now = clock.Elapsed.TotalSeconds;
             if (input != null && input.HasNewActivity()) motion.NoteActivity(now);
             var cursor = PetInput.CursorPosition;
-            if (dragging) lastCursor=cursor;
+            if (dragging) { lastCursor=cursor; deferredMouseReach=-1; }
             else if (Math.Abs(cursor.X-lastCursor.X)+Math.Abs(cursor.Y-lastCursor.Y) > 2)
             {
-                motion.MouseMove(now);
+                bool hit = !through.Checked && Bounds.Contains(cursor) && WindowFromPoint(cursor) == Handle;
+                // On entry, leave time for a click on the visible ear or cheek before
+                // starting a new lean. Movement elsewhere drives the paws immediately.
+                if (hit && !pointerOnCat) deferredMouseReach=now+.25;
+                if (!hit || deferredMouseReach<0)
+                {
+                    deferredMouseReach=-1;
+                    motion.MouseMove(now);
+                }
+                else deferredMoveAt=now;
+                pointerOnCat=hit;
                 lastCursor=cursor;
             }
+            if (deferredMouseReach>=0 && now>=deferredMouseReach && !rightPressOnCat)
+                ApplyDeferredMouseReach(now);
             motion.Step(now,Aim(cursor.X-(Left+Width*.485),Width*.64),
                 Aim(cursor.Y-(Top+Height*.195),Height*.65),now<petUntil,hints.Checked);
             if (now > blinkAt + .25) blinkAt = now + 2.8 + random.NextDouble() * 3.0;
@@ -351,7 +434,7 @@ namespace KeyboardCat
                 if (surface != null) surface.Dispose();
                 surface = new LayerSurface(Size);
             }
-            surface.Paint(Handle, Location, pose);
+            if (!rightPressOnCat) surface.Paint(Handle, Location, pose);
             timer.Interval = motion.Moving || (now>blinkAt-.12 && now<blinkAt+.28) ? 16 : 45;
         }
 

@@ -221,8 +221,15 @@ namespace KeyboardCat
 
         internal void MouseMove(double now)
         {
-            NoteActivity(now);
-            lastMouse = now;
+            ReachForMouse(now, now);
+        }
+
+        internal void ReachForMouse(double movedAt, double now)
+        {
+            // The paw can start a little later when the pointer enters the pet.
+            // Count the three-second return from the actual pointer movement.
+            lastActivity = Math.Max(lastActivity, movedAt);
+            lastMouse = movedAt;
             if (!strokes.Exists(k => !k.IsSpace && k.Left && k.Active(now))) mouseOwnsLeft = true;
             ChooseTargets(now);
         }

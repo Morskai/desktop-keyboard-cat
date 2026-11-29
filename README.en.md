@@ -2,9 +2,9 @@
 
 [简体中文](README.md)
 
-A little black cat sits on your Windows desktop with its own keyboard and mouse. Type in another window and its paws tap along. Press Space and it reaches over with its left hind foot.
+Choose a cat to sit on your Windows desktop with its own keyboard and mouse. Type in another window and its paws tap along. Press Space and it reaches over with its left hind foot.
 
-![The cat typing, using the mouse and falling asleep](assets/preview.gif)
+![Six desktop cats typing, pressing Space, using the mouse and falling asleep](assets/preview.gif)
 
 ## Run the cat
 
@@ -22,10 +22,11 @@ The app is a single file for Windows 10 (version 1607 or later) and Windows 11. 
 
 ## Move it or change its settings
 
-Drag the cat to move it, or tap its head to see it close its eyes. Right-click either the cat or its tray icon to open the menu. The app's menu labels are in Chinese.
+Drag the cat to move it, or tap its head to see it close its eyes. Right-click the cat or the tray icon by the clock to open the menu. If you opened it on the cat, press Esc to return to the window you were typing in. The menu labels are in Chinese.
 
 | Menu item | What it does |
 | --- | --- |
+| 切换猫咪 | Switches between Black Cat, Ragdoll, White Cat, Calico, Siamese and Sphynx. All six share the same moves. Your choice is saved for the next launch. |
 | 大小 | Sets the size to 50%, 60%, 75%, 100% or 125%. |
 | 显示按键名称 | Shows the name of a pressed key above the cat's keyboard. Turn this off to hide the labels. |
 | 鼠标穿透 | Lets clicks pass through the cat to the window underneath. Use the tray icon to turn it off again. |
