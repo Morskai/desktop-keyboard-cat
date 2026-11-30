@@ -338,29 +338,21 @@ namespace KeyboardCat
             return shoulder;
         }
 
-        private static void DrawArm(Graphics g, bool isLeft, PointF target,PetPose pose,BreedFigure figure)
+        private static PointF RestShoulder(bool left)
         {
-            if (figure != null) { figure.Arm(g,isLeft,target); return; }
-            float footX = isLeft ? 215 : 265, footY = isLeft ? 475 : 477;
-            float fold=(float)(isLeft ? pose.LeftFold : pose.RightFold);
-            float startX=isLeft ? 212 : 274, startY=isLeft ? 311 : 314;
-            float side=isLeft ? -1 : 1;
-            float support=isLeft ? 0 : (float)(pose.Lean*(1-Math.Max(pose.RightHit,pose.RightFold)));
-            float mouseBrace=isLeft ? (float)pose.MouseHit : 0;
-            PointF shoulder=BraceShoulder(BodyPoint(new PointF(startX,startY),pose),
-                side,(float)pose.Typing,support,mouseBrace);
-            float active=(float)Math.Max(pose.Typing,Math.Max(pose.Lean,
-                isLeft ? Math.Max(pose.MouseHit,pose.LeftHit) : pose.RightHit));
+            return left ? new PointF(212,311) : new PointF(274,314);
+        }
+
+        private static Func<float,float,float,PointF> ForelegSweep(PointF shoulder,PointF target,
+            float side,float fold,float mouseBrace,float support,float active)
+        {
             float dx=target.X-shoulder.X,dy=target.Y-shoulder.Y;
             float length=(float)Math.Sqrt(dx*dx+dy*dy);
             float nx=length>0 ? dy/length : 1, ny=length>0 ? -dx/length : 0;
             // Sweep the original leg contour along the shoulder-to-paw direction.
             // At full reach it stays straight. Folding pulls the elbow out and the hand in.
-            Func<float,float,PointF> point = delegate(float x,float y)
+            return delegate(float t,float offset,float extra)
             {
-                float t=Math.Max(0,Math.Min(1,(y-startY)/(footY-startY)));
-                float offset=x-(startX+(footX-startX)*t);
-                float extra=y-(startY+(footY-startY)*t);
                 float curl=(side*fold*19-7.6f*mouseBrace)*(4*t*(1-t));
                 offset*=1-(.29f*active-.14f*support)*t*t;
                 // A mouse-bearing wrist carries weight all the way down to the pad.
@@ -368,6 +360,27 @@ namespace KeyboardCat
                 extra*=1-.45f*active*t;
                 return new PointF(shoulder.X+dx*t+curl+nx*offset-ny*extra,
                     shoulder.Y+dy*t+ny*offset+nx*extra);
+            };
+        }
+
+        private static void DrawArm(Graphics g, bool isLeft, PointF target,PetPose pose,BreedFigure figure)
+        {
+            if (figure != null) { figure.Arm(g,isLeft,target); return; }
+            float footX = isLeft ? 215 : 265, footY = isLeft ? 475 : 477;
+            float fold=(float)(isLeft ? pose.LeftFold : pose.RightFold);
+            PointF rest=RestShoulder(isLeft);
+            float side=isLeft ? -1 : 1;
+            float support=isLeft ? 0 : (float)(pose.Lean*(1-Math.Max(pose.RightHit,pose.RightFold)));
+            float mouseBrace=isLeft ? (float)pose.MouseHit : 0;
+            PointF shoulder=BraceShoulder(BodyPoint(rest,pose),
+                side,(float)pose.Typing,support,mouseBrace);
+            float active=(float)Math.Max(pose.Typing,Math.Max(pose.Lean,
+                isLeft ? Math.Max(pose.MouseHit,pose.LeftHit) : pose.RightHit));
+            var sweep=ForelegSweep(shoulder,target,side,fold,mouseBrace,support,active);
+            Func<float,float,PointF> point=delegate(float x,float y)
+            {
+                float t=Math.Max(0,Math.Min(1,(y-rest.Y)/(footY-rest.Y)));
+                return sweep(t,x-(rest.X+(footX-rest.X)*t),y-(rest.Y+(footY-rest.Y)*t));
             };
             using (GraphicsPath p = new GraphicsPath())
             {

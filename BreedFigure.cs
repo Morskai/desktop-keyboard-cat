@@ -299,6 +299,7 @@ namespace KeyboardCat
                 float hit=(float)(left ? pose.LeftHit : pose.RightHit),mouse=left ? (float)pose.MouseHit : 0;
                 float active=Math.Max(Math.Max(typing,lean),Math.Max(fold,Math.Max(hit,mouse)));
                 float brace=left ? 0 : lean*(1-Math.Max(hit,fold));
+                bool exposedShoulder=pose.Coat==CatCoat.White || pose.Coat==CatCoat.Calico || pose.Coat==CatCoat.Siamese;
                 PointF restFrom=art.World(art.Shoulders[i]),restTo=art.World(art.Pads[i]);
                 PointF from=Torso(art.Shoulders[i]);
                 PointF shift=BraceShoulder(PointF.Empty,side,typing,brace,mouse);
@@ -306,21 +307,43 @@ namespace KeyboardCat
                 from.Y+=-BoardSin*shift.X+BoardCos*shift.Y;
                 float travel=Math.Max(fold,Math.Max(hit,mouse));
                 PointF home=ToPortrait(left ? new PointF(215,475) : new PointF(265,477));
-                target=ToPortrait(target);
-                target.X+=(1-travel)*(restTo.X-home.X);
-                target.Y+=(1-travel)*(restTo.Y-home.Y);
-                float dx=target.X-from.X,dy=target.Y-from.Y;
+                PointF contact=ToPortrait(target);
+                PointF illustratedTip=new PointF(contact.X+(1-travel)*(restTo.X-home.X),
+                    contact.Y+(1-travel)*(restTo.Y-home.Y));
+                float dx=illustratedTip.X-from.X,dy=illustratedTip.Y-from.Y;
                 double turn=Math.Atan2(dy,dx)-Math.Atan2(restTo.Y-restFrom.Y,restTo.X-restFrom.X);
                 float nx=(float)Math.Cos(turn),ny=(float)Math.Sin(turn);
+                float follow=exposedShoulder ? Smooth(active) : 0;
+                Func<float,float,float,PointF> sweep=null;
+                PointF joint=from;
+                if (follow>0)
+                {
+                    PointF shoulder=BraceShoulder(BodyPoint(RestShoulder(left),pose),side,typing,brace,mouse);
+                    sweep=ForelegSweep(shoulder,target,side,fold,mouse,brace,Math.Max(typing,Math.Max(lean,Math.Max(hit,mouse))));
+                    joint=Mix(from,ToPortrait(shoulder),follow);
+                }
+                target=Mix(illustratedTip,contact,follow);
                 Func<PointF,PointF> map=delegate(PointF p)
                 {
                     PointF w=art.World(p);
                     float t=Unit((w.Y-restFrom.Y)/(restTo.Y-restFrom.Y));
                     float offset=w.X-(restFrom.X+(restTo.X-restFrom.X)*t);
                     float extra=w.Y-(restFrom.Y+(restTo.Y-restFrom.Y)*t);
+                    // Keep the coat's painted rest pose; at reach, carry its markings
+                    // along exactly the same shoulder-to-paw path as the black cat.
+                    PointF reference=PointF.Empty;
+                    if (follow>0)
+                    {
+                        // On a light coat the cut end of a wide shoulder would
+                        // show outside the neck. Taper only the buried end.
+                        float shoulderWidth=.56f+.44f*Smooth(t/.31f);
+                        reference=ToPortrait(sweep(t,offset*shoulderWidth,extra));
+                        if (follow>=1) return reference;
+                    }
                     offset*=1+(.16f*mouse-.18f*active+.1f*brace)*t*t;
                     float curl=(side*fold*19-7.6f*mouse)*4*t*(1-t);
-                    return new PointF(from.X+dx*t+curl+nx*offset-ny*extra,from.Y+dy*t+ny*offset+nx*extra);
+                    PointF drawn=new PointF(from.X+dx*t+curl+nx*offset-ny*extra,from.Y+dy*t+ny*offset+nx*extra);
+                    return follow>0 ? Mix(drawn,reference,follow) : drawn;
                 };
                 string layer=left ? "leftArm" : "rightArm";
                 using (GraphicsPath pad=PadPath(target,travel,hit,mouse,fold))
@@ -331,8 +354,8 @@ namespace KeyboardCat
                     {
                         var baseInk=art[layer][0];
                         PointF a=map(baseInk.Points[0]),b=map(baseInk.Points[baseInk.Points.Length-1]);
-                        PointF up=Direction(target,from);
-                        float round=14*active;
+                        PointF up=Direction(target,joint);
+                        float round=(exposedShoulder ? 4 : 14)*active;
                         using (var cap=new GraphicsPath())
                         {
                             cap.AddBezier(a,new PointF(a.X+round*up.X,a.Y+round*up.Y),
@@ -341,7 +364,9 @@ namespace KeyboardCat
                             Paint(g,cap,baseInk.Fill);
                         }
                         using (GraphicsPath arm=Outline(baseInk,map,true))
-                            MovingEdge(g,arm,from,target,active);
+                            MovingEdge(g,arm,joint,target,active,exposedShoulder);
+                        if (pose.Coat==CatCoat.Calico && left)
+                            DrawCalicoUnderarm(g,map,active*Smooth((joint.X-target.X)/90));
                     }
                     if (pad!=null)
                         using (var pen=new Pen(Color.FromArgb((int)(232*travel),art.PadEdge),3.15f*art.Scale))
@@ -354,6 +379,27 @@ namespace KeyboardCat
                     if (pad!=null) Paint(g,pad,art.PadColor);
                 }
                 g.Restore(state);
+            }
+
+            private void DrawCalicoUnderarm(Graphics g,Func<PointF,PointF> arm,float stretch)
+            {
+                if (stretch<=.001f) return;
+                // The first cubic runs from the moving foreleg to the dark flank.
+                var skin=art["underarm"][0];
+                PointF[] p=skin.Points;
+                using (var join=new GraphicsPath())
+                {
+                    PointF lower=arm(p[0]);
+                    PointF tangent=arm(p[1]);
+                    PointF upper=arm(p[5]);
+                    PointF flank=Torso(p[3]);
+                    join.AddBezier(lower,tangent,Torso(p[2]),flank);
+                    join.AddLines(new[]{flank,Torso(p[4]),upper});
+                    join.CloseFigure();
+                    // Once exposed, this is solid fur. Only ease it in while the
+                    // two anchors are still overlapping inside the chest.
+                    Paint(g,join,Color.FromArgb((int)(255*Smooth(stretch/.12f)),skin.Fill));
+                }
             }
 
             private void DrawWristCuff(Graphics g,int arm,Func<PointF,PointF> map)
@@ -386,7 +432,7 @@ namespace KeyboardCat
                     center.Y+cross.Y*p.X*width+down.Y*p.Y*art.Scale),0);
             }
 
-            private void MovingEdge(Graphics g,GraphicsPath shape,PointF joint,PointF end,float weight)
+            private void MovingEdge(Graphics g,GraphicsPath shape,PointF joint,PointF end,float weight,bool forearmOnly=false)
             {
                 float dx=end.X-joint.X,dy=end.Y-joint.Y;
                 if (Math.Abs(dx)+Math.Abs(dy)<1) return;
@@ -396,7 +442,8 @@ namespace KeyboardCat
                 PointF from=new PointF(joint.X-2*dx,joint.Y-2*dy), to=new PointF(end.X+2*dx,end.Y+2*dy);
                 using (var fade=new LinearGradientBrush(from,to,Color.FromArgb(0,ink),ink))
                 {
-                    fade.Blend=new Blend { Positions=new[]{0f,2f/5,2.09f/5,2.34f/5,1f},Factors=new[]{0f,0f,.12f,1f,1f} };
+                    float start=forearmOnly ? .08f : 0f, faint=forearmOnly ? .22f : .09f, full=forearmOnly ? .50f : .34f;
+                    fade.Blend=new Blend { Positions=new[]{0f,(2+start)/5,(2+faint)/5,(2+full)/5,1f},Factors=new[]{0f,0f,.12f,1f,1f} };
                     using (var pen=new Pen(fade,3.2f*art.Scale))
                     {
                         pen.StartCap=pen.EndCap=LineCap.Round;
